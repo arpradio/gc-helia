@@ -1,6 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
 import { HeliaVerifiedFetchManager, type PeerManagerConfig, type TrustlessGateway, type PeerInfo } from '../lib/verified-fetch-manager';
-import { CID } from 'multiformats/cid';
 
 interface UsePeerManagerReturn {
   fetchManager: HeliaVerifiedFetchManager | null;
@@ -8,35 +7,40 @@ interface UsePeerManagerReturn {
   isInitialized: boolean;
   isLoading: boolean;
   error: string | null;
+  peerId: string | undefined;
   fetchIPFS: (cid: string, path?: string) => Promise<Response>;
   addCustomPeer: (peer: Omit<PeerInfo, 'id' | 'status'>) => Promise<void>;
   addTrustlessGateway: (gateway: Omit<TrustlessGateway, 'id' | 'status'>) => Promise<void>;
   testGateway: (gatewayId: string) => Promise<boolean>;
   testAllGateways: () => Promise<void>;
   updateConfig: (newConfig: Partial<PeerManagerConfig>) => Promise<void>;
+  updateStakeAddress: (stakeAddress: string) => Promise<void>;
   getActiveGateways: () => TrustlessGateway[];
   getConnectedPeers: () => PeerInfo[];
   reinitialize: () => Promise<void>;
   shutdown: () => Promise<void>;
 }
 
-export function usePeerManager(initialConfig: PeerManagerConfig): UsePeerManagerReturn {
+export function usePeerManager(initialConfig: PeerManagerConfig, stakeAddress?: string): UsePeerManagerReturn {
   const [fetchManager, setFetchManager] = useState<HeliaVerifiedFetchManager | null>(null);
   const [config, setConfig] = useState<PeerManagerConfig>(initialConfig);
+  const [currentStakeAddress, setCurrentStakeAddress] = useState<string | undefined>(stakeAddress);
+  const [peerId, setPeerId] = useState<string | undefined>(undefined);
   const [isInitialized, setIsInitialized] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const initialize = useCallback(async () => {
     if (fetchManager) return;
-    
+
     setIsLoading(true);
     setError(null);
 
     try {
-      const manager = new HeliaVerifiedFetchManager(config);
+      const manager = new HeliaVerifiedFetchManager(config, currentStakeAddress);
       await manager.initialize();
       setFetchManager(manager);
+      setPeerId(manager.getPeerIdString());
       setIsInitialized(true);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to initialize peer manager';
@@ -45,7 +49,7 @@ export function usePeerManager(initialConfig: PeerManagerConfig): UsePeerManager
     } finally {
       setIsLoading(false);
     }
-  }, [config, fetchManager]);
+  }, [config, currentStakeAddress, fetchManager]);
 
   useEffect(() => {
     initialize();
@@ -179,6 +183,20 @@ export function usePeerManager(initialConfig: PeerManagerConfig): UsePeerManager
     return fetchManager.getConnectedPeers();
   }, [fetchManager]);
 
+  const updateStakeAddress = useCallback(async (newStakeAddress: string) => {
+    setCurrentStakeAddress(newStakeAddress);
+
+    if (fetchManager) {
+      try {
+        await fetchManager.updateStakeAddress(newStakeAddress);
+        setPeerId(fetchManager.getPeerIdString());
+      } catch (err) {
+        console.error('Failed to update stake address:', err);
+        setError(err instanceof Error ? err.message : 'Failed to update stake address');
+      }
+    }
+  }, [fetchManager]);
+
   const reinitialize = useCallback(async () => {
     setIsLoading(true);
     setError(null);
@@ -187,10 +205,11 @@ export function usePeerManager(initialConfig: PeerManagerConfig): UsePeerManager
       if (fetchManager) {
         await fetchManager.shutdown();
       }
-      
-      const manager = new HeliaVerifiedFetchManager(config);
+
+      const manager = new HeliaVerifiedFetchManager(config, currentStakeAddress);
       await manager.initialize();
       setFetchManager(manager);
+      setPeerId(manager.getPeerIdString());
       setIsInitialized(true);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to reinitialize peer manager';
@@ -199,7 +218,7 @@ export function usePeerManager(initialConfig: PeerManagerConfig): UsePeerManager
     } finally {
       setIsLoading(false);
     }
-  }, [config, fetchManager]);
+  }, [config, currentStakeAddress, fetchManager]);
 
   const shutdown = useCallback(async () => {
     if (fetchManager) {
@@ -215,12 +234,14 @@ export function usePeerManager(initialConfig: PeerManagerConfig): UsePeerManager
     isInitialized,
     isLoading,
     error,
+    peerId,
     fetchIPFS,
     addCustomPeer,
     addTrustlessGateway,
     testGateway,
     testAllGateways,
     updateConfig,
+    updateStakeAddress,
     getActiveGateways,
     getConnectedPeers,
     reinitialize,

@@ -1,20 +1,15 @@
 import { createHelia, type Helia } from 'helia';
 import { verifiedFetch } from '@helia/verified-fetch';
-import { createLibp2p, type Libp2pInit } from 'libp2p';
+import type { Libp2pInit } from 'libp2p';
 import { bootstrap } from '@libp2p/bootstrap';
-import { mdns } from '@libp2p/mdns';
 import { noise } from '@chainsafe/libp2p-noise';
 import { yamux } from '@chainsafe/libp2p-yamux';
-import { tcp } from '@libp2p/tcp';
 import { webSockets } from '@libp2p/websockets';
 import { trustlessGateway } from '@helia/block-brokers';
-import { MemoryBlockstore } from 'blockstore-core/memory';
-import { MemoryDatastore } from 'datastore-core/memory';
-import type { Multiaddr } from '@multiformats/multiaddr';
-import { useWallet, type WalletContextType } from '@/app/providers/walletProvider';
-
-const walletContext: WalletContextType = useWallet();
-const { isConnected } = walletContext;
+import { IDBBlockstore } from 'blockstore-idb';
+import { IDBDatastore } from 'datastore-idb';
+import type { PeerId } from '@libp2p/interface';
+import { getOrCreatePeerId } from './peer-id-generator';
 
 interface TrustlessGateway {
   id: string;
@@ -60,15 +55,21 @@ interface VerifiedFetchOptions {
 class HeliaVerifiedFetchManager {
   private helia?: Helia;
   private config: PeerManagerConfig;
+  private stakeAddress?: string;
+  private peerId?: PeerId;
 
-  constructor(config: PeerManagerConfig) {
+  constructor(config: PeerManagerConfig, stakeAddress?: string) {
     this.config = config;
+    this.stakeAddress = stakeAddress;
   }
 
   async initialize(): Promise<void> {
-    if (isConnected) {
+    if (this.stakeAddress) {
+      // Generate or retrieve deterministic peer ID
+      this.peerId = await getOrCreatePeerId(this.stakeAddress);
+
       const libp2pConfig = this.buildLibp2pConfig();
-      const heliaConfig = this.buildHeliaConfig(libp2pConfig);
+      const heliaConfig = await this.buildHeliaConfig(libp2pConfig);
       this.helia = await createHelia(heliaConfig);
     }
   }
@@ -84,12 +85,12 @@ class HeliaVerifiedFetchManager {
 
     const allBootstrapAddresses = [...bootstrapAddresses, ...customPeerAddresses];
 
-    return {
+    const config: Libp2pInit = {
+      // Browser-only configuration - no TCP, only WebSockets
       addresses: {
-        listen: ['/ip4/0.0.0.0/tcp/0']
+        listen: []
       },
       transports: [
-        tcp(),
         webSockets()
       ],
       streamMuxers: [
@@ -98,23 +99,49 @@ class HeliaVerifiedFetchManager {
       connectionEncrypters: [
         noise()
       ],
-      peerDiscovery: [
+      peerDiscovery: allBootstrapAddresses.length > 0 ? [
         bootstrap({
           list: allBootstrapAddresses
-        }),
-        ...(this.config.enableMdns ? [mdns()] : [])
-      ],
+        })
+      ] : [],
       connectionManager: {
         maxConnections: this.config.maxConnections
       }
     };
+
+    // Add deterministic peer ID if available
+    if (this.peerId) {
+      config.peerId = this.peerId;
+    }
+
+    return config;
   }
 
-  private buildHeliaConfig(libp2pConfig: Libp2pInit) {
+  private async buildHeliaConfig(libp2pConfig: Libp2pInit) {
+    // Create persistent stores using IndexedDB
+    // The database name includes the stake address for multi-account support
+    const dbName = this.stakeAddress
+      ? `helia-${this.stakeAddress.slice(0, 12)}`
+      : 'helia-default';
+
+    console.log('=== HELIA INIT ===');
+    console.log('Creating blockstore:', `${dbName}-blocks`);
+    console.log('Creating datastore:', `${dbName}-data`);
+
+    const blockstore = new IDBBlockstore(`${dbName}-blocks`);
+    const datastore = new IDBDatastore(`${dbName}-data`);
+
+    // Open the stores
+    await blockstore.open();
+    await datastore.open();
+
+    console.log('Blockstore opened successfully');
+    console.log('==================');
+
     return {
       libp2p: libp2pConfig,
-      blockstore: new MemoryBlockstore(),
-      datastore: new MemoryDatastore(),
+      blockstore,
+      datastore,
       blockBrokers: [trustlessGateway()],
       start: this.config.autoBootstrap
     };
@@ -198,11 +225,34 @@ class HeliaVerifiedFetchManager {
 
   async updatePeerConfig(newConfig: Partial<PeerManagerConfig>): Promise<void> {
     this.config = { ...this.config, ...newConfig };
-    
+
     if (this.helia) {
       await this.shutdown();
       await this.initialize();
     }
+  }
+
+  async updateStakeAddress(stakeAddress: string): Promise<void> {
+    if (this.stakeAddress !== stakeAddress) {
+      this.stakeAddress = stakeAddress;
+
+      if (this.helia) {
+        await this.shutdown();
+        await this.initialize();
+      }
+    }
+  }
+
+  getPeerId(): PeerId | undefined {
+    return this.peerId;
+  }
+
+  getPeerIdString(): string | undefined {
+    return this.peerId?.toString();
+  }
+
+  getHelia(): Helia | undefined {
+    return this.helia;
   }
 
   async addCustomPeer(peer: Omit<PeerInfo, 'id' | 'status'>): Promise<void> {

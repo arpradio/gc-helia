@@ -1,10 +1,23 @@
 'use client';
 
 import { type FC, type ReactNode, useEffect, useRef } from 'react';
-import { WalletProvider } from './walletProvider';
+import { WalletProvider, useWallet } from './walletProvider';
+import { HeliaProvider } from './heliaProvider';
 
 type AppProvidersProps = {
   readonly children: ReactNode;
+};
+
+// Inner component that has access to wallet context
+const HeliaWrapper: FC<{ children: ReactNode }> = ({ children }) => {
+  const { walletData } = useWallet();
+  const stakeAddress = walletData?.data.address;
+
+  return (
+    <HeliaProvider stakeAddress={stakeAddress}>
+      {children}
+    </HeliaProvider>
+  );
 };
 
 export const AppProviders: FC<AppProvidersProps> = ({ children }): React.ReactElement => {
@@ -64,7 +77,9 @@ export const AppProviders: FC<AppProvidersProps> = ({ children }): React.ReactEl
 
   return (
     <WalletProvider>
-      {children}
+      <HeliaWrapper>
+        {children}
+      </HeliaWrapper>
     </WalletProvider>
   );
 };

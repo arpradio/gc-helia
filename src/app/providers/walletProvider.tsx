@@ -1,6 +1,7 @@
 "use client";
 
 import { validateWalletData } from '@/app/lib/signature-verifier';
+import { clearStoredPeerId } from '@/app/lib/peer-id-generator';
 import {
   createContext,
   useContext,
@@ -560,22 +561,25 @@ export const WalletProvider: FC<{ children: ReactNode }> = ({ children }) => {
     setIsConnected(false);
     setSessionExpired(false);
     localStorage.removeItem("walletConnection");
-  
+
+    // Clear the stored peer ID
+    clearStoredPeerId();
+
     fetch("/api/wallet/disconnect", {
       method: "POST",
-      credentials: 'include', 
+      credentials: 'include',
     })
     .then(response => {
       if (!response.ok) {
         throw new Error('Disconnect failed');
       }
       console.log('Wallet disconnected successfully');
-      
+
       window.location.reload();
     })
     .catch((err) => {
       console.error("Error disconnecting wallet:", err);
-      
+
       window.location.reload();
     });
   };

@@ -26,7 +26,20 @@ const nextConfig: NextConfig = {
         bodySizeLimit: '135mb',
       },
     },
-
+    webpack: (config, { isServer }) => {
+      if (!isServer) {
+        // Polyfill Node.js modules for browser
+        config.resolve.fallback = {
+          ...config.resolve.fallback,
+          dgram: false,
+          net: false,
+          tls: false,
+          fs: false,
+          dns: false,
+        };
+      }
+      return config;
+    },
   };
-  
+
   module.exports = nextConfig;
